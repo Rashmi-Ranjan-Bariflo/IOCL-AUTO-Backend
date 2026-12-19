@@ -1,0 +1,23 @@
+{% if elapsed_seconds != None %}
+<p>Elapsed seconds {{ elapsed_seconds }}</p>
+{% else %}
+<p>Process duration (seconds) {{ duration_seconds|default_if_none:"—" }}</p>
+{% endif %}
+<table>
+  <thead><tr><th>Stage</th><th>Equipment</th><th>Started</th><th>Ended</th><th>Duration (seconds)</th></tr></thead>
+  <tbody>
+    {% for stage in stages %}
+      {% for item in stage.equipment %}
+        {% for interval in item.intervals %}
+          <tr>
+            <td>{{ stage.stage_name }}</td>
+            <td>{{ item.equipment_name|default:item.equipment_code }}</td>
+            <td>{{ interval.started_at }}</td>
+            <td>{{ interval.ended_at|default_if_none:"—" }}</td>
+            <td>{{ interval.duration_seconds|default_if_none:"—" }}</td>
+          </tr>
+        {% endfor %}
+      {% endfor %}
+    {% endfor %}
+  </tbody>
+</table>
