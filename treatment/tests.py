@@ -715,3 +715,33 @@ class TreatmentTests(APITestCase):
         self.assertEqual(self.client.post(url, **headers).status_code, 409)
         old.refresh_from_db()
         self.assertTrue(old.active)
+
+    def test_fault_is_not_reported_as_running(self):
+        self.send("Controller001", "status", {"event": "AUTO_STATUS", "mode": "AUTO",
+                  "auto_state": "FAULT", "reason": "START_ACK_TIMEOUT"})
+        response = self.start()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["blockers"], ["Controller001: last reported fault (START_ACK_TIMEOUT)"])
+        Stage.objects.filter(controller="Controller001").update(status_at=None)
+        self.assertIn("Waiting for a fresh Controller001 AUTO_STATUS.", self.start().data["blockers"])
+        self.assertFalse(Run.objects.exists())
+        self.broker.publish.assert_not_called()
+
+    def test_handoff_timeout_reports_missing_daf_and_waits_for_auto_status(self):
+        fault = {"mode": "AUTO", "reason": "START_ACK_TIMEOUT", "cycle_id": 1}
+        self.send("Controller001", "ack", {**fault, "event": "HANDOFF_REJECTED", "accepted": False})
+        self.send("Controller001", "status", {**fault, "event": "AUTO_STATUS", "auto_state": "FAULT"})
+        self.send("Controller005", "heartbeat", "OFFLINE")
+        self.send("Controller001", "heartbeat", {
+            "Heartbeat": "ALIVE", "system_ready": True, "controller_state": "IDLE", "fault_active": False,
+        })
+        response = self.start()
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Controller005", str(response.data["blockers"]))
+        self.send("Controller005", "heartbeat", "ALIVE")
+        self.assertEqual(self.start().status_code, 409)
+        self.send("Controller001", "status", {
+            "mode": "AUTO", "event": "AUTO_STATUS", "auto_state": "IDLE", "fault_active": False,
+        })
+        self.assertTrue(self.client.get("/treatment/status/").data["can_start"])
+        self.broker.publish.assert_not_called()
