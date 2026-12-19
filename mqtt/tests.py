@@ -56,3 +56,15 @@ class MessageOutputTests(SimpleTestCase):
             label = "Ignored retained message" if retained else "Received"
             userdata["write"].assert_called_once_with(f"\n{label}: {topic}\nPayload: {expected}")
             handler.assert_called_with(None, userdata, msg)
+
+    @patch("mqtt.client.on_message")
+    def test_ack_highlight(self, handler):
+        msg = SimpleNamespace(topic="aquapod/test/Controller001/ack",
+                              payload=b'{"accepted":true}', retain=False)
+        userdata = {"write": Mock(), "highlight_ack": Mock(side_effect=lambda text: "COLOR " + text)}
+        show_message(None, userdata, msg)
+        output = userdata["write"].call_args.args[0]
+        self.assertIn("COLOR ========== MQTT ACK", output)
+        self.assertIn(msg.topic, output)
+        self.assertIn('Payload: {"accepted":true}', output)
+        handler.assert_called_once_with(None, userdata, msg)

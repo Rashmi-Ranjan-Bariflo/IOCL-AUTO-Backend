@@ -8,6 +8,6 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         try:
-            run_worker(self.stdout.write)
+            run_worker(self.stdout.write, highlight_ack=self.style.WARNING)
         except KeyboardInterrupt:
             self.stdout.write("MQTT worker stopped.")

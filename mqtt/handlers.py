@@ -34,7 +34,12 @@ def on_message(client, userdata, message):
 
 def equipment_code_from(data):
     code = data.get("equipment_code") or data.get("asset_id")
-    if isinstance(code, str) and code.strip() and len(code) <= 120 and "\x00" not in code:
+    if (
+        isinstance(code, str)
+        and code.strip()
+        and len(code) <= 120
+        and "\x00" not in code
+    ):
         return code
     return None
 
@@ -82,8 +87,6 @@ def record_message(controller, topic, data):
         stage.last_ack = data
         stage.save(update_fields=["last_ack"])
     elif topic == topics.COMPLETION:
-        # Some assets report completion without ever sending ASSET_STATUS.
-        # Register their identity without treating a completion as a live reading.
         code = equipment_code_from(data)
         if code and data.get("event") == "PROCESS_COMPLETED":
             Equipment.objects.get_or_create(stage=stage, equipment_code=code)
@@ -119,7 +122,11 @@ def record_message(controller, topic, data):
         run.save()
         return
 
-    if run.state != "RUNNING" or controller != "Controller001" or topic != topics.COMPLETION:
+    if (
+        run.state != "RUNNING"
+        or controller != "Controller001"
+        or topic != topics.COMPLETION
+    ):
         return
     if cycle == run.cycle_id and data.get("event") == "AUTO_CYCLE_FAULT":
         reason = data.get("reason", "Unknown fault")
@@ -145,24 +152,33 @@ def stop_on_cycle_completion(run, data):
     if not is_cycle_completion(run.cycle_id, data):
         return 0
     return Run.objects.filter(
-        pk=run.pk, state="RUNNING", active=True, cycle_id=run.cycle_id,
+        pk=run.pk,
+        state="RUNNING",
+        active=True,
+        cycle_id=run.cycle_id,
     ).update(
         progress={**run.progress, "Controller001": data},
-        state="STOPPED", active=None, updated_at=timezone.now(),
+        state="STOPPED",
+        active=None,
+        updated_at=timezone.now(),
     )
 
 
 def reconcile_completed_run(run):
-    """Recover a logged final message after the current run's accepted ACK."""
     if run.state != "RUNNING" or run.cycle_id is None:
         return False
-    if run.starter.controller != "Controller001" or run.starter.auto_status.get("fault_active"):
+    if run.starter.controller != "Controller001" or run.starter.auto_status.get(
+        "fault_active"
+    ):
         return False
     if not is_cycle_completion(run.cycle_id, run.starter.last_completion):
         return False
     log = StageLog.objects.filter(
-        stage_id=run.starter_id, controller="Controller001", event="COMPLETION",
-        cycle_id=run.cycle_id, observed_at__gt=run.updated_at,
+        stage_id=run.starter_id,
+        controller="Controller001",
+        event="COMPLETION",
+        cycle_id=run.cycle_id,
+        observed_at__gt=run.updated_at,
     ).first()
     return bool(log and stop_on_cycle_completion(run, log.details))
 

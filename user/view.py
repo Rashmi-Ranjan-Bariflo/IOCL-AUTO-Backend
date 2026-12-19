@@ -27,7 +27,9 @@ class LoginView(APIView):
         except (User.DoesNotExist, User.MultipleObjectsReturned):
             user = None
         else:
-            user = authenticate(request=request, username=account.username, password=password)
+            user = authenticate(
+                request=request, username=account.username, password=password
+            )
             if user is not None and user.pk != account.pk:
                 user = None
 

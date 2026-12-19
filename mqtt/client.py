@@ -9,7 +9,7 @@ from treatment.process import finish
 
 from .handlers import on_message, reconcile_completed_run
 from .publisher import tick
-from .topics import SUBSCRIPTION_TOPICS
+from .topics import ACK, SUBSCRIPTION_TOPICS
 
 
 def reset_connection():
@@ -52,17 +52,22 @@ def show_message(client, userdata, message):
     payload = "".join(c if c.isprintable() else repr(c)[1:-1] for c in payload)
     if len(message.payload) > 65536:
         payload += " [truncated]"
-    userdata["write"](f"\n{label}: {message.topic}\nPayload: {payload}")
+    output = f"{label}: {message.topic}\nPayload: {payload}"
+    if mqtt.topic_matches_sub(ACK, message.topic):
+        output = f"========== MQTT ACK ==========\n{output}\n=============================="
+        if userdata.get("highlight_ack"):
+            output = userdata["highlight_ack"](output)
+    userdata["write"](f"\n{output}")
     on_message(client, userdata, message)
 
 
-def run_worker(write=print):
+def run_worker(write=print, highlight_ack=None):
     if not settings.MQTT_BROKER:
         raise CommandError("Set MQTT_BROKER in .env first")
     client = mqtt.Client(
         mqtt.CallbackAPIVersion.VERSION2,
         client_id=settings.MQTT_CLIENT_ID,
-        userdata={"write": write, "pending": {}},
+        userdata={"write": write, "pending": {}, "highlight_ack": highlight_ack},
     )
     client.on_connect = on_connect
     client.on_subscribe = on_subscribe
