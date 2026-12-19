@@ -49,7 +49,7 @@ class MessageOutputTests(SimpleTestCase):
             ("status", b"old", True, "old"),
             ("status", bytes([255, 27]), False, r"\xff\x1b"),
         ]:
-            topic = f"aquapod/test/Controller003/{suffix}"
+            topic = f"aquapod/test/Controller002/{suffix}"
             msg = SimpleNamespace(topic=topic, payload=payload, retain=retained)
             userdata = {"write": Mock()}
             show_message(None, userdata, msg)
@@ -68,3 +68,22 @@ class MessageOutputTests(SimpleTestCase):
         self.assertIn(msg.topic, output)
         self.assertIn('Payload: {"accepted":true}', output)
         handler.assert_called_once_with(None, userdata, msg)
+
+    @patch("mqtt.client.on_message")
+    def test_highlight_only_selected_heartbeats(self, handler):
+        for controller, suffix, highlighted in [
+            ("Controller004", "heartbeat", True),
+            ("Controller005", "heartbeat", True),
+            ("Controller001", "heartbeat", True),
+            ("Controller003", "heartbeat", True),
+            ("Controller002", "heartbeat", False),
+            ("Controller004", "status", False),
+        ]:
+            msg = SimpleNamespace(topic=f"aquapod/test/{controller}/{suffix}", payload=b"ALIVE", retain=False)
+            userdata = {"write": Mock(), "highlight_heartbeat": lambda text: "CYAN " + text}
+            show_message(None, userdata, msg)
+            output = userdata["write"].call_args.args[0]
+            self.assertEqual("CYAN ======= MQTT HEARTBEAT" in output, highlighted)
+            self.assertIn(msg.topic, output)
+            self.assertIn("Payload: ALIVE", output)
+            handler.assert_called_with(None, userdata, msg)

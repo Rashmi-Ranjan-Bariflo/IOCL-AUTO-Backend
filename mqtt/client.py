@@ -9,7 +9,9 @@ from treatment.process import finish
 
 from .handlers import on_message, reconcile_completed_run
 from .publisher import tick
-from .topics import ACK, SUBSCRIPTION_TOPICS
+from .topics import ACK, HEARTBEAT, SUBSCRIPTION_TOPICS
+
+HIGHLIGHTED_HEARTBEATS = {HEARTBEAT.replace("+", c) for c in ("Controller001", "Controller003", "Controller004", "Controller005")}
 
 
 def reset_connection():
@@ -57,17 +59,25 @@ def show_message(client, userdata, message):
         output = f"========== MQTT ACK ==========\n{output}\n=============================="
         if userdata.get("highlight_ack"):
             output = userdata["highlight_ack"](output)
+    elif message.topic in HIGHLIGHTED_HEARTBEATS:
+        output = f"======= MQTT HEARTBEAT =======\n{output}\n=============================="
+        if userdata.get("highlight_heartbeat"):
+            output = userdata["highlight_heartbeat"](output)
     userdata["write"](f"\n{output}")
     on_message(client, userdata, message)
 
 
-def run_worker(write=print, highlight_ack=None):
+def run_worker(write=print, highlight_ack=None, highlight_heartbeat=None):
     if not settings.MQTT_BROKER:
         raise CommandError("Set MQTT_BROKER in .env first")
     client = mqtt.Client(
         mqtt.CallbackAPIVersion.VERSION2,
         client_id=settings.MQTT_CLIENT_ID,
-        userdata={"write": write, "pending": {}, "highlight_ack": highlight_ack},
+        userdata={
+            "write": write, "pending": {},
+            "highlight_ack": highlight_ack,
+            "highlight_heartbeat": highlight_heartbeat,
+        },
     )
     client.on_connect = on_connect
     client.on_subscribe = on_subscribe

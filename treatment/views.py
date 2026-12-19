@@ -78,23 +78,40 @@ class RecoverRunView(APIView):
         if not request.user.has_perm("treatment.change_run"):
             return Response({"detail": "Run change permission required."}, status=403)
         if request.headers.get("X-Confirmed-Stopped", "").lower() != "true":
-            return Response({"detail": "Verify locally that the plant has stopped and set X-Confirmed-Stopped: true."}, status=400)
+            return Response(
+                {
+                    "detail": "Verify locally that the plant has stopped and set X-Confirmed-Stopped: true."
+                },
+                status=400,
+            )
         with transaction.atomic():
             run = Run.objects.select_for_update().order_by("-pk").first()
             if run is None:
                 return Response({"detail": "No run found."}, status=404)
             if not run.active or run.state not in ("RUNNING", "INTERRUPTED"):
-                return Response({"detail": "Only an active RUNNING or INTERRUPTED run can be recovered."}, status=409)
+                return Response(
+                    {
+                        "detail": "Only an active RUNNING or INTERRUPTED run can be recovered."
+                    },
+                    status=409,
+                )
 
             stage = Stage.objects.select_for_update().get(pk=run.starter_id)
             issues = start_blockers(stage)
             if not is_recent(stage.status_at) or stage.status_at <= run.updated_at:
-                issues.append("Wait for a fresh Controller001 AUTO_STATUS after the run update.")
-            elif stage.auto_status.get("mode") != "AUTO" or stage.auto_status.get("auto_state") != "IDLE":
+                issues.append(
+                    "Wait for a fresh Controller001 AUTO_STATUS after the run update."
+                )
+            elif (
+                stage.auto_status.get("mode") != "AUTO"
+                or stage.auto_status.get("auto_state") != "IDLE"
+            ):
                 issues.append("Controller001 must report AUTO and IDLE.")
             for item in Equipment.objects.exclude(stage=stage):
                 if is_recent(item.updated_at) and (
-                    item.power == "ON" or item.status.get("state") == "RUNNING" or item.status.get("fault_active")
+                    item.power == "ON"
+                    or item.status.get("state") == "RUNNING"
+                    or item.status.get("fault_active")
                 ):
                     issues.append(f"Check {item.equipment_code} before recovery.")
             if issues:
@@ -102,14 +119,22 @@ class RecoverRunView(APIView):
 
             previous = run.state
             run.progress["recovery"] = {
-                "user_id": request.user.pk, "previous_state": previous,
-                "confirmed_stopped": True, "at": timezone.now().isoformat(),
+                "user_id": request.user.pk,
+                "previous_state": previous,
+                "confirmed_stopped": True,
+                "at": timezone.now().isoformat(),
             }
             run.state = "STOPPED"
             run.active = None
             run.save(update_fields=["progress", "state", "active", "updated_at"])
-        return Response({"run_id": run.pk, "cycle_id": run.cycle_id, "state": run.state,
-                         "detail": "Run lock released. No equipment command was sent."})
+        return Response(
+            {
+                "run_id": run.pk,
+                "cycle_id": run.cycle_id,
+                "state": run.state,
+                "detail": "Run lock released. No equipment command was sent.",
+            }
+        )
 
 
 class StartTreatmentView(APIView):
@@ -138,7 +163,6 @@ class StartTreatmentView(APIView):
                     return Response({"blockers": issues}, status=409)
                 run = Run.objects.create(operator=request.user, starter=starter)
         except IntegrityError:
-            # The unique active flag serializes concurrent start requests.
             active_run = Run.objects.filter(active=True).first()
             if not active_run:
                 raise
@@ -146,7 +170,6 @@ class StartTreatmentView(APIView):
                 {"blockers": start_blockers(starter, active_run)}, status=409
             )
 
-        # Only the connected worker publishes. Wait briefly for its result.
         for _ in range(30):
             sleep(0.1)
             run.refresh_from_db()
@@ -154,7 +177,6 @@ class StartTreatmentView(APIView):
                 break
 
         if run.state == "QUEUED":
-            # Cancel only if the worker has not claimed this request.
             Run.objects.filter(pk=run.pk, state="QUEUED", active=True).update(
                 state="BLOCKED",
                 active=None,
