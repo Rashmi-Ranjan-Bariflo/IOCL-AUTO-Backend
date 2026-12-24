@@ -16,7 +16,9 @@ def start_blockers(stage, active_run=None):
     fault = status.get("fault_active") or status.get("auto_state") == "FAULT"
     if fault:
         reason = status.get("reason")
-        issues.append("Controller001: last reported fault" + (f" ({reason})" if reason else ""))
+        issues.append(
+            "Controller001: last reported fault" + (f" ({reason})" if reason else "")
+        )
         if (
             reason == "START_ACK_TIMEOUT"
             and stage.last_ack.get("event") == "HANDOFF_REJECTED"
@@ -25,8 +27,15 @@ def start_blockers(stage, active_run=None):
         ):
             daf = Stage.objects.filter(controller="Controller005").first()
             if daf is None or not daf.online:
-                issues.append("Handoff rejected. Check DAF Tank (Controller005): no fresh heartbeat.")
-        if not stage.status_at or not 0 <= (timezone.now() - stage.status_at).total_seconds() < settings.MQTT_TIMEOUT:
+                issues.append(
+                    "Handoff rejected. Check DAF Tank (Controller005): no fresh heartbeat."
+                )
+        if (
+            not stage.status_at
+            or not 0
+            <= (timezone.now() - stage.status_at).total_seconds()
+            < settings.MQTT_TIMEOUT
+        ):
             issues.append("Waiting for a fresh Controller001 AUTO_STATUS.")
     if active_run and active_run.state == "INTERRUPTED":
         issues.append("The previous run was interrupted. Check the plant locally.")
@@ -34,12 +43,26 @@ def start_blockers(stage, active_run=None):
         issues.append("A start request is already pending.")
     elif status.get("mode", "AUTO") != "AUTO":
         issues.append("Controller001 is not in AUTO mode.")
-    elif active_run and status.get("reason") == "CYCLE_COMPLETED" and status.get("cycle_id") == active_run.cycle_id:
-        issues.append("The controller reports cycle completion, but the run is still open.")
-    elif not fault and stage.online and (active_run or status.get("auto_state", "IDLE") != "IDLE"):
+    elif (
+        active_run
+        and status.get("reason") == "CYCLE_COMPLETED"
+        and status.get("cycle_id") == active_run.cycle_id
+    ):
+        issues.append(
+            "The controller reports cycle completion, but the run is still open."
+        )
+    elif (
+        not fault
+        and stage.online
+        and (active_run or status.get("auto_state", "IDLE") != "IDLE")
+    ):
         issues.append(AUTO_RUNNING)
     for item in stage.equipment.all():
-        if item.status.get("fault_active") or item.status.get("state") == "RUNNING" or item.power == "ON":
+        if (
+            item.status.get("fault_active")
+            or item.status.get("state") == "RUNNING"
+            or item.power == "ON"
+        ):
             issues.append(f"Controller001: check {item.equipment_code}")
     return issues
 
@@ -47,6 +70,8 @@ def start_blockers(stage, active_run=None):
 def finish(run, state, reason=""):
     # A delayed worker update must never reopen a run closed by an operator.
     type(run).objects.filter(pk=run.pk, active=True).update(
-        state=state, reason=reason, active=True if state == "INTERRUPTED" else None,
+        state=state,
+        reason=reason,
+        active=True if state == "INTERRUPTED" else None,
         updated_at=timezone.now(),
     )

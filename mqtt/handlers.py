@@ -17,7 +17,7 @@ def on_message(client, userdata, message):
         return
     controller = parts[2]
     parts[2] = "+"
-    topic = message.topic if len(parts) == 5 else "/".join(parts)
+    topic = message.topic if len(parts) == 5 or message.topic in topics.POWER_TOPICS else "/".join(parts)
     if topic not in topics.SUBSCRIPTION_TOPICS:
         return
     try:
@@ -64,6 +64,15 @@ def record_message(controller, topic, data):
         return
 
     if str(data.get("controller_id", "")).lower() != controller.lower():
+        return
+    if topic in topics.POWER_TOPICS:
+        if (
+            data.get("event") == "POWER_STATUS"
+            and isinstance(data.get("power_fault"), bool)
+            and isinstance(data.get("status"), str)
+            and data["status"].strip()
+        ):
+            log_stage(stage, "POWER_STATUS", data)
         return
     if topic == topics.STATUS:
         if data.get("event") in ("ASSET_STATUS", "MOTOR_STATUS"):

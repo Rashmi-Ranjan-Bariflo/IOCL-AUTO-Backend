@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.fields import DateTimeField
 
@@ -25,7 +26,13 @@ def equipment_history(code, name, events, completions, run_start):
         ms = log.details.get("total_running_ms")
         available_ms = (log.observed_at - run_start).total_seconds() * 1000
         if log.details.get("timing_valid") is True and type(ms) is int and 0 <= ms <= available_ms:
-            intervals.append((log.observed_at - timedelta(milliseconds=ms), log.observed_at))
+            started = log.observed_at - timedelta(milliseconds=ms)
+            # Repeated downstream completions can report the same operation twice.
+            if log.cycle_id is None and intervals:
+                previous_start, previous_end = intervals[-1]
+                if started < previous_end and previous_end - previous_start == log.observed_at - started:
+                    continue
+            intervals.append((started, log.observed_at))
     start = None
     for event in events:
         if event.power == "ON" and start is None:
@@ -48,15 +55,29 @@ def process_log(run):
     # Cycle IDs may repeat after a controller restart.
     next_run = Run.objects.filter(pk__gt=run.pk).order_by("pk").first()
     until = next_run.started_at if next_run else timezone.now()
-    window = dict(cycle_id=run.cycle_id, observed_at__gte=run.started_at, observed_at__lt=until)
-    logs = StageLog.objects.filter(event__in=("ACK", "COMPLETION"), **window).order_by("observed_at", "id")
-    events = EquipmentEvent.objects.filter(**window).order_by("observed_at", "id")
+    window = dict(observed_at__gte=run.started_at, observed_at__lt=until)
+    matching = Q(cycle_id=run.cycle_id)
+    # These controllers can keep operating after an interruption until recovery.
+    untagged = Q(cycle_id__isnull=True, controller__in=("Controller004", "Controller005"))
+    if not run.active:
+        untagged &= Q(observed_at__lte=run.updated_at)
+    logs = StageLog.objects.filter(
+        matching | (untagged & Q(event="COMPLETION")),
+        event__in=("ACK", "COMPLETION"), **window,
+    ).order_by("observed_at", "id")
+    events = EquipmentEvent.objects.filter(
+        matching | (untagged & Q(mode="AUTO")), **window,
+    ).order_by("observed_at", "id")
     power = defaultdict(list)
     completions = defaultdict(list)
     codes = defaultdict(set)
     start = end = None
     for log in logs:
         data = log.details
+        if log.cycle_id is None:
+            # Legacy completion messages may omit mode and cycle_id.
+            if data.get("cycle_id") is not None or str(data.get("mode", "AUTO")).strip().upper() != "AUTO":
+                continue
         if log.event == "ACK" and log.controller == "Controller001" and data.get("accepted") is True and data.get("command") == "ON":
             start = start or log.observed_at
         if log.event != "COMPLETION":

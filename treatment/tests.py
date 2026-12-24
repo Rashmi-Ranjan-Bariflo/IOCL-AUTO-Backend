@@ -344,6 +344,28 @@ class TreatmentTests(APITestCase):
         self.assertTrue(run.active)
         self.assertEqual(run.state, "PUBLISHING")
 
+    def test_controller_power_reports(self):
+        controller = "Controller001"
+        stage = Stage.objects.get(controller=controller)
+        report = dict(event="POWER_STATUS", status="POWER_NORMAL", input_voltage=5.109,
+                      controller_id="controller001", power_fault=False)
+        self.send(controller, "power", report)
+        self.send(controller, "power", dict(report, power_fault=True), retained=True)
+        self.send(controller, "power", dict(report, power_fault="false"))
+        self.send(controller, "power", dict(report, controller_id="controller003"))
+        for url in ("/treatment/status/", "/treatment/stages/"):
+            first, second = self.client.get(url).json()["stages"][:2]
+            self.assertEqual(first["power_state"], "OFF")
+            self.assertEqual(first["power_status"], report)
+            self.assertIsNotNone(first["power_status_at"])
+            self.assertEqual(second["power_state"], "UNKNOWN")
+        self.send(controller, "power", dict(report, power_fault=True))
+        self.assertEqual(self.client.get("/treatment/stages/").json()["stages"][0]["power_state"], "NORMAL")
+        logs = self.client.get(f"/treatment/stages/{stage.pk}/logs/").json()["results"]
+        self.assertEqual(sum(log["event"] == "POWER_STATUS" for log in logs), 2)
+        stage.refresh_from_db()
+        self.assertFalse(stage.equipment.exists())
+
     def test_all_stages_with_equipment(self):
         url = "/treatment/stages/"
         stages = list(Stage.objects.order_by("position"))
@@ -432,6 +454,35 @@ class TreatmentTests(APITestCase):
         self.assertEqual(stage["equipment"][1]["power"], "ON")
         self.send("Controller001", "heartbeat", "OFFLINE")
         self.assertEqual(self.client.get(url).data["stages"][0]["current_state"], "OFFLINE")
+
+    def test_process_history_untagged_downstream_activity(self):
+        run = Run.objects.create(operator=self.operator, starter=Stage.objects.get(controller="Controller001"),
+                                 cycle_id=9, state="INTERRUPTED")
+        for controller, code, extra in [
+            ("Controller004", "clarifier", {}),
+            ("Controller005", "daf", {}),
+            ("Controller005", "manual", {"mode": "MANUAL"}),
+            ("Controller004", "other", {"cycle_id": 8}),
+            ("Controller003", "upstream", {}),
+        ]:
+            self.send(controller, "status", dict(event="ASSET_STATUS", asset_id=code, power="ON", **extra))
+        Run.objects.filter(pk=run.pk).update(started_at=timezone.now() - timedelta(seconds=30))
+        run.refresh_from_db()
+        for sequence in (1, 2):
+            self.send("Controller004", "completion", dict(
+                event="PROCESS_COMPLETED", asset_id="motor", timing_valid=True,
+                total_running_ms=5000, sequence=sequence,
+            ))
+        self.send("Controller005", "completion", dict(event="PROCESS_COMPLETED", asset_id="manual", mode="MANUAL"))
+        run.active = None
+        run.state = "STOPPED"
+        run.save()
+        self.send("Controller005", "status", dict(event="ASSET_STATUS", asset_id="late", power="ON"))
+        result = self.client.get("/treatment/logs/", {"run_id": run.pk}).json()
+        codes = {item["equipment_code"] for stage in result["stages"] for item in stage["equipment"]}
+        self.assertEqual(codes, {"clarifier", "daf", "motor"})
+        motor = next(e for s in result["stages"] for e in s["equipment"] if e["equipment_code"] == "motor")
+        self.assertEqual([i["duration_seconds"] for i in motor["intervals"]], [5])
 
     def test_process_history_durations_and_run_boundaries(self):
         from .models import StageLog

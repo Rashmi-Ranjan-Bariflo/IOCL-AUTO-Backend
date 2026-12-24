@@ -30,7 +30,21 @@ class EquipmentSerializer(serializers.ModelSerializer):
         )
 
 
+def power_state(stage):
+    # Device convention: false means OFF even if the status text says POWER_NORMAL.
+    if stage.power_status is None:
+        return "UNKNOWN"
+    return "NORMAL" if stage.power_status["power_fault"] else "OFF"
+
+
 class StageSerializer(serializers.ModelSerializer):
+    power_status = serializers.JSONField(read_only=True)
+    power_status_at = serializers.DateTimeField(read_only=True)
+    power_state = serializers.SerializerMethodField()
+
+    def get_power_state(self, stage):
+        return power_state(stage)
+
     equipment = EquipmentSerializer(many=True, read_only=True)
     equipment_count = serializers.IntegerField(source="equipment.count", read_only=True)
     current_state = serializers.SerializerMethodField()
@@ -51,6 +65,7 @@ class StageSerializer(serializers.ModelSerializer):
         model = Stage
         fields = (
             "id", "name", "position", "controller", "online", "last_alive",
+            "power_state", "power_status", "power_status_at",
             "current_state", "auto_status", "status_at", "equipment_count", "equipment",
         )
 

@@ -1,7 +1,7 @@
 from time import sleep
 
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch
+from django.db.models import OuterRef, Prefetch, Subquery
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.pagination import PageNumberPagination
@@ -21,14 +21,25 @@ from .serializer import (
     StartTreatmentSerializer,
     StageLogSerializer,
     StageSerializer,
+    power_state,
 )
+
+
+def stages_with_power():
+    latest = StageLog.objects.filter(
+        stage_id=OuterRef("pk"), controller=OuterRef("controller"), event="POWER_STATUS"
+    ).order_by("-observed_at", "-id")
+    return Stage.objects.order_by("position").annotate(
+        power_status=Subquery(latest.values("details")[:1]),
+        power_status_at=Subquery(latest.values("observed_at")[:1]),
+    )
 
 
 class TreatmentStatusView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        stages = list(Stage.objects.order_by("position").prefetch_related("equipment"))
+        stages = list(stages_with_power().prefetch_related("equipment"))
         starter = next((s for s in stages if s.controller == "Controller001"), None)
         issues = start_blockers(starter, Run.objects.filter(active=True).first())
         if not request.user.has_perm("treatment.start_treatment"):
@@ -43,6 +54,9 @@ class TreatmentStatusView(APIView):
                     "controller": stage.controller,
                     "online": stage.online,
                     "last_alive": stage.last_alive,
+                    "power_status": stage.power_status,
+                    "power_status_at": stage.power_status_at,
+                    "power_state": power_state(stage),
                     "auto_status": stage.auto_status,
                     "status_at": stage.status_at,
                     "equipment": [
@@ -207,7 +221,7 @@ class StageListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        stages = Stage.objects.order_by("position").prefetch_related(
+        stages = stages_with_power().prefetch_related(
             Prefetch("equipment", queryset=Equipment.objects.order_by("equipment_code"))
         )
         data = StageSerializer(stages, many=True).data

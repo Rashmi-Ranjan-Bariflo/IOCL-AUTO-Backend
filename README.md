@@ -85,6 +85,12 @@ Only mapped controllers update the database. The worker listens under
 * `asset/set` is monitored only for Controller001. The worker
   records JSON commands as ASSET_SET stage logs without executing them or
   changing equipment state. The worker does not subscribe to `alert`.
+* `power` stores POWER_STATUS reports for Controller001, Controller003,
+  Controller004 and Controller005 in stage logs. Both `/treatment/status/`
+  and `/treatment/stages/` include the latest raw `power_status`, receipt time
+  `power_status_at` and `power_state`. Device convention maps `power_fault: false`
+  to OFF and true to NORMAL regardless of status text. UNKNOWN means no report.
+  This last reported state is independent of heartbeat and start permissions.
 * `heartbeat` accepts `{"Heartbeat":"ALIVE"}`, plain `ALIVE` or `{"status":"ALIVE"}`. Other status
   values mark the controller offline. The provisional timeout is 30 seconds.
 * `status` stores each ASSET_STATUS or MOTOR_STATUS by controller and equipment_code (falling back to MQTT asset_id). Pump, contactor,
